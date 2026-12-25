@@ -1,0 +1,7 @@
+{
+  "frameCount": 96,
+  "fps": 24,
+  "ext": "webp",
+  "pattern": "/frames/frame_{index}.webp",
+  "totalBytes": 3066480
+}
