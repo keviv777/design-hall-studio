@@ -375,6 +375,22 @@ export const PROJECTS: ProjectItem[] = [
     orientation: "portrait",
     sourceName: "You Look Better Than Ranveer Singh (reel_11).mp4",
   },
+  {
+    id: "you-create-your-own-luck",
+    index: "16",
+    title: "You Create Your Own Luck",
+    category: "Podcast",
+    subtitle: "Dr. Arpit Sharma Podcast Reel",
+    description:
+      "Sharp conversational reel blending bold editorial caption emphasis, clean speaker pacing, and retention-driven framing.",
+    scope: ["Dr. Arpit Sharma Podcast", "Podcast Reel", "Caption Systems"],
+    folderLabel: "You Create Your Own Luck (reel_03).mp4",
+    href: "https://drive.google.com/file/d/1PhE6BB3CJOHLbACkX6waIlHTGkLpZv12/view?usp=sharing",
+    poster: "/work/create-own-luck.webp",
+    previewVideo: "/work/create-own-luck.mp4",
+    orientation: "portrait",
+    sourceName: "You Create Your Own Luck (reel_03).mp4",
+  },
 ];
 
 export const ADDITIONAL_CLIENTS = [

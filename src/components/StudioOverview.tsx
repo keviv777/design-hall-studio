@@ -4,9 +4,9 @@ import { motion } from "framer-motion";
 import { STUDIO } from "@/data/studio";
 
 const STATS = [
-  { value: "06–07", label: "Creative Professionals" },
-  { value: "Remote", label: "Global Studio Model" },
-  { value: "52+", label: "Reels Delivered · Kavana App" },
+  { value: "08", label: "CORE CREATIVE SERVICES" },
+  { value: "AI-Driven", label: "NEXT-GEN PRODUCTION" },
+  { value: "Cinematic-Grade", label: "PREMIUM VISUAL PRODUCTION" },
 ];
 
 export function StudioOverview() {
@@ -64,7 +64,7 @@ export function StudioOverview() {
                 }}
                 className="py-7 sm:px-7 sm:first:pl-0 sm:last:pr-0"
               >
-                <div className="font-display text-[clamp(2.2rem,3.4vw,3rem)] leading-none tracking-[-0.02em] text-[var(--ink)]">
+                <div className="font-display text-[clamp(1.85rem,2.7vw,2.65rem)] leading-tight tracking-[-0.02em] text-[var(--ink)]">
                   {stat.value}
                 </div>
                 <div className="mt-2 font-mono-tech text-[11px] uppercase tracking-[0.14em] text-[var(--ink-muted)]">

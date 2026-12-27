@@ -198,8 +198,8 @@ export function SelectedWork() {
           <div className="md:col-span-9">
             <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
               <h2 className="text-[clamp(2rem,4vw,3.4rem)] font-light tracking-[-0.03em] text-[var(--ink)]">
-                Real frames &{" "}
-                <span className="font-display italic">campaigns.</span>
+                Where ideas come to{" "}
+                <span className="font-display italic">life.</span>
               </h2>
               <a
                 href={STUDIO.portfolioDrive}
