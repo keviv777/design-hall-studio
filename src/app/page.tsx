@@ -6,6 +6,7 @@ import { ServicesSection } from "@/components/ServicesSection";
 import { SelectedWork } from "@/components/SelectedWork";
 import { WhyUsSection } from "@/components/WhyUsSection";
 import { ProcessSection } from "@/components/ProcessSection";
+import { WarpPortal3D } from "@/components/WarpPortal3D";
 import { ContactFooter } from "@/components/ContactFooter";
 
 export default function Home() {
@@ -20,6 +21,7 @@ export default function Home() {
         <WhyUsSection />
         <ProcessSection />
       </RibbonShell>
+      <WarpPortal3D />
       <ContactFooter />
     </main>
   );
