@@ -10,22 +10,40 @@ import {
 } from "framer-motion";
 import { ArrowDown } from "lucide-react";
 import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
-const FLOATING_BADGES = [
-  { label: "AI & CGI", x: "8%", y: "22%", depth: 1.0, rotate: -6, color: "from-[#ff2bd6]/30 to-[#00e5ff]/20" },
-  { label: "REELS", x: "80%", y: "20%", depth: 1.35, rotate: 5, color: "from-[#00e5ff]/30 to-[#7b61ff]/20" },
-  { label: "MOTION", x: "11%", y: "72%", depth: 1.2, rotate: 4, color: "from-[#ff4fa3]/30 to-[#ff2bd6]/15" },
-  { label: "PODCAST", x: "78%", y: "71%", depth: 0.9, rotate: -5, color: "from-[#00e5ff]/25 to-[#ff4fa3]/20" },
-];
+interface ShardMeta {
+  originX: number;
+  originY: number;
+  originZ: number;
+  velX: number;
+  velY: number;
+  velZ: number;
+  rotSpeedX: number;
+  rotSpeedY: number;
+  rotSpeedZ: number;
+  initRotZ: number;
+  scaleX: number;
+  scaleY: number;
+}
+
+/** Smooth 0->1 clamp helper */
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+const range = (v: number, a: number, b: number) => clamp01((v - a) / (b - a));
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+const easeInOutCubic = (t: number) =>
+  t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 
 export function WarpPortal3D() {
   const sectionRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const progressRef = useRef(0);
   const pointerRef = useRef({ x: 0, y: 0 });
+  const dragRef = useRef({ active: false, lastX: 0, spinY: 0, velY: 0 });
   const visibleRef = useRef(false);
 
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [modelLoaded, setModelLoaded] = useState(false);
 
   const { scrollYProgress } = useScroll({
     target: sectionRef,
@@ -33,7 +51,7 @@ export function WarpPortal3D() {
   });
 
   const smoothProgress = useSpring(scrollYProgress, {
-    stiffness: 95,
+    stiffness: 90,
     damping: 26,
     mass: 0.35,
     restDelta: 0.0005,
@@ -43,33 +61,45 @@ export function WarpPortal3D() {
     progressRef.current = latest;
   });
 
-  // Portal window expansion: framed dark card -> full-bleed dark viewport
-  const portalScale = useTransform(smoothProgress, [0, 0.22, 1], [0.84, 1, 1]);
-  const portalRadius = useTransform(smoothProgress, [0, 0.22], [28, 0]);
-  const portalBorderOpacity = useTransform(smoothProgress, [0, 0.2, 0.28], [1, 0.7, 0]);
-
-  // Chromatic aberration edge ring peaks mid-warp
-  const chromaOpacity = useTransform(
+  // Subtle background transition: Alabaster #F2F2EF -> Deep Obsidian #0B0D14
+  const outerBg = useTransform(
     smoothProgress,
-    [0.14, 0.38, 0.62, 0.85],
-    [0, 0.95, 0.85, 0.25]
+    [0, 0.46, 0.62, 1],
+    ["#f2f2ef", "#f2f2ef", "#0a0c12", "#141413"]
   );
 
-  // Beat A: Intro whisper inside opening dark portal
+  // Subtle white-cobalt impact flash right at the glass shatter peak
+  const flashOpacity = useTransform(
+    smoothProgress,
+    [0.44, 0.5, 0.6],
+    [0, 0.28, 0]
+  );
+
+  // Framed monitor bezel silhouette sits visible until the astronaut bursts out
+  const frameOpacity = useTransform(
+    smoothProgress,
+    [0, 0.14, 0.56, 0.72],
+    [1, 1, 1, 0]
+  );
+  const frameScale = useTransform(
+    smoothProgress,
+    [0, 0.42, 0.65],
+    [1, 1.04, 1.18]
+  );
+
+  // Beat A — Opening whisper above the cobalt monitor portal
   const introOpacity = useTransform(smoothProgress, [0.02, 0.14, 0.28], [1, 1, 0]);
-  const introY = useTransform(smoothProgress, [0.02, 0.28], [0, -32]);
+  const introY = useTransform(smoothProgress, [0.02, 0.28], [0, -24]);
 
-  // Beat B: Climax "Let's work together!" reveal
-  const climaxOpacity = useTransform(smoothProgress, [0.6, 0.76, 1], [0, 1, 1]);
-  const climaxScale = useTransform(smoothProgress, [0.6, 0.78, 1], [0.88, 1, 1.02]);
-  const climaxY = useTransform(smoothProgress, [0.6, 0.78], [40, 0]);
+  // Beat B — Climax "Let's work together!" right behind/across the landed astronaut
+  const climaxOpacity = useTransform(smoothProgress, [0.68, 0.82, 1], [0, 1, 1]);
+  const climaxY = useTransform(smoothProgress, [0.68, 0.84], [32, 0]);
 
-  // Floating badge scatter outward into focus
-  const badgesOpacity = useTransform(smoothProgress, [0.64, 0.8, 0.98], [0, 1, 0.9]);
-  const badgesSpread = useTransform(smoothProgress, [0.62, 0.88], [0.6, 1]);
+  // Hint pill fades in once the astronaut lands so users know they can interact
+  const interactHintOpacity = useTransform(smoothProgress, [0.8, 0.92, 1], [0, 0.85, 0.85]);
 
-  // Subtle dark footer transition wash right at the very end
-  const exitWash = useTransform(smoothProgress, [0.88, 1], [0, 0.55]);
+  // Seamless bottom dissolve into #141413 ContactFooter
+  const exitWash = useTransform(smoothProgress, [0.88, 1], [0, 0.75]);
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -83,7 +113,7 @@ export function WarpPortal3D() {
       (entries) => {
         visibleRef.current = entries.some((e) => e.isIntersecting);
       },
-      { rootMargin: "200px 0px" }
+      { rootMargin: "250px 0px" }
     );
     io.observe(section);
 
@@ -100,208 +130,291 @@ export function WarpPortal3D() {
     }
 
     const isMobile = window.innerWidth < 768;
-    renderer.setClearColor(0x05040a, 1);
+    renderer.setClearColor(0x000000, 0);
     renderer.setPixelRatio(
       Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2)
     );
     renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x05040a, 0.032);
 
     const camera = new THREE.PerspectiveCamera(
-      52,
+      46,
       window.innerWidth / window.innerHeight,
       0.1,
-      140
+      120
     );
-    camera.position.set(0, 0, 10);
+    camera.position.set(0, 0.2, 8.8);
 
-    // Subtle ambient + vibrant magenta/cyan point lights
-    const ambient = new THREE.AmbientLight(0xffffff, 0.3);
-    scene.add(ambient);
+    // Studio lighting tuned strictly to Design Hall Studio's palette:
+    // alabaster white key + signature cobalt blue side/rim + cool glass bounce
+    const hemiLight = new THREE.HemisphereLight(0xf2f2ef, 0x112dff, 1.15);
+    scene.add(hemiLight);
 
-    const magentaLight = new THREE.PointLight(0xff2bd6, 16, 48, 1.4);
-    magentaLight.position.set(-4, 3, 2);
-    scene.add(magentaLight);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.35);
+    keyLight.position.set(4.5, 6.5, 7);
+    scene.add(keyLight);
 
-    const cyanLight = new THREE.PointLight(0x00e5ff, 14, 48, 1.4);
-    cyanLight.position.set(4, -3, -8);
-    scene.add(cyanLight);
+    const cobaltRim = new THREE.DirectionalLight(0x284bff, 3.0);
+    cobaltRim.position.set(-5.5, 1.5, -2.5);
+    scene.add(cobaltRim);
 
-    const pinkCoreLight = new THREE.PointLight(0xff4fa3, 22, 60, 1.2);
-    pinkCoreLight.position.set(0, 0, -28);
-    scene.add(pinkCoreLight);
+    const iceRim = new THREE.DirectionalLight(0xdce4e1, 1.6);
+    iceRim.position.set(4.5, -1.5, -3.5);
+    scene.add(iceRim);
 
-    const TUNNEL_DEPTH = 90;
-    const RING_COUNT = isMobile ? 16 : 26;
-    const SHARD_COUNT = isMobile ? 95 : 180;
-    const STRUT_COUNT = isMobile ? 64 : 112;
-    const PARTICLE_COUNT = isMobile ? 280 : 520;
+    const tunnelGlowLight = new THREE.PointLight(0x1f3cff, 22, 42, 1.4);
+    tunnelGlowLight.position.set(0, 0, -10);
+    scene.add(tunnelGlowLight);
 
-    // 1. Octagonal glowing neon tunnel frames (InstancedMesh)
-    const ringGeo = new THREE.TorusGeometry(6.8, 0.055, 6, 8);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
+    // =========================================================================
+    // 1. COBALT BLUE & CRISP WHITE GEOMETRIC PORTAL TUNNEL (matches our ribbon)
+    // =========================================================================
+    const tunnelGroup = new THREE.Group();
+    const TUNNEL_SEGMENTS = isMobile ? 14 : 22;
+    const TUNNEL_LENGTH = 46;
+
+    // Deep cobalt interior cylinder walls with crisp graphic white rings texture
+    const wallCanvas = document.createElement("canvas");
+    wallCanvas.width = 512;
+    wallCanvas.height = 512;
+    const wctx = wallCanvas.getContext("2d");
+    if (wctx) {
+      wctx.fillStyle = "#0e26e8";
+      wctx.fillRect(0, 0, 512, 512);
+      // Soft gradient lighting bands echoing Lusion's cobalt architectural room
+      const grad = wctx.createLinearGradient(0, 0, 512, 512);
+      grad.addColorStop(0, "#0a1cc7");
+      grad.addColorStop(0.5, "#1737ff");
+      grad.addColorStop(1, "#07148f");
+      wctx.fillStyle = grad;
+      wctx.fillRect(0, 0, 512, 512);
+      // Minimal bold alabaster geometric ring/arch motifs
+      wctx.strokeStyle = "rgba(242, 242, 239, 0.85)";
+      wctx.lineWidth = 14;
+      wctx.beginPath();
+      wctx.arc(128, 128, 72, 0, Math.PI * 2);
+      wctx.stroke();
+      wctx.beginPath();
+      wctx.arc(384, 384, 58, 0, Math.PI * 2);
+      wctx.stroke();
+      wctx.lineWidth = 10;
+      wctx.strokeStyle = "rgba(242, 242, 239, 0.6)";
+      wctx.beginPath();
+      wctx.arc(384, 140, 38, 0, Math.PI * 2);
+      wctx.stroke();
+      wctx.beginPath();
+      wctx.arc(140, 370, 96, 0, Math.PI);
+      wctx.stroke();
+      // Subtle crisp grid seams
+      wctx.strokeStyle = "rgba(255,255,255,0.12)";
+      wctx.lineWidth = 2;
+      wctx.strokeRect(2, 2, 508, 508);
+    }
+    const wallTex = new THREE.CanvasTexture(wallCanvas);
+    wallTex.wrapS = THREE.RepeatWrapping;
+    wallTex.wrapT = THREE.RepeatWrapping;
+    wallTex.repeat.set(3, 7);
+    wallTex.colorSpace = THREE.SRGBColorSpace;
+
+    // Rectangular/chamfered cobalt portal corridor matched tightly to the monitor bezel
+    const wallGeo = new THREE.BoxGeometry(10.2, 5.65, TUNNEL_LENGTH, 1, 1, 1);
+    const wallMat = new THREE.MeshBasicMaterial({
+      map: wallTex,
+      side: THREE.BackSide,
+      transparent: true,
+      opacity: 1,
+    });
+    const tunnelBox = new THREE.Mesh(wallGeo, wallMat);
+    tunnelBox.position.set(0, 0, -TUNNEL_LENGTH / 2 + 0.5);
+    tunnelGroup.add(tunnelBox);
+
+    // Repeating luminous alabaster-white architectural portal arches
+    const archGeo = new THREE.TorusGeometry(4.4, 0.085, 8, 4);
+    const archMat = new THREE.MeshBasicMaterial({
+      color: 0xf2f2ef,
       transparent: true,
       opacity: 0.72,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
     });
-    const ringMesh = new THREE.InstancedMesh(ringGeo, ringMat, RING_COUNT);
-    const ringPalette = [
-      new THREE.Color(0xff2bd6), // electric magenta
-      new THREE.Color(0xff4fa3), // neon pink
-      new THREE.Color(0x00e5ff), // electric cyan
-      new THREE.Color(0xb8c8ff), // ice glow
-    ];
-    const ringMeta: { z: number; rot: number; speed: number; scale: number }[] = [];
-    for (let i = 0; i < RING_COUNT; i++) {
-      ringMeta.push({
-        z: -((i / RING_COUNT) * TUNNEL_DEPTH),
-        rot: i * 0.18,
-        speed: (i % 2 === 0 ? 1 : -1) * (0.14 + (i % 5) * 0.03),
-        scale: 0.92 + (i % 3) * 0.12,
-      });
-      ringMesh.setColorAt(i, ringPalette[i % ringPalette.length]);
+    const arches = new THREE.InstancedMesh(archGeo, archMat, TUNNEL_SEGMENTS);
+    const archBaseZ: number[] = [];
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < TUNNEL_SEGMENTS; i++) {
+      const z = -((i / TUNNEL_SEGMENTS) * TUNNEL_LENGTH) + 0.3;
+      archBaseZ.push(z);
+      dummy.position.set(0, 0, z);
+      dummy.rotation.set(0, 0, Math.PI / 4);
+      dummy.scale.set(1.22, 0.78, 1);
+      dummy.updateMatrix();
+      arches.setMatrixAt(i, dummy.matrix);
     }
-    if (ringMesh.instanceColor) ringMesh.instanceColor.needsUpdate = true;
-    scene.add(ringMesh);
+    arches.instanceMatrix.needsUpdate = true;
+    tunnelGroup.add(arches);
 
-    // 2. Metallic lattice tunnel struts rushing past (gives the Lusion wireframe cage depth)
-    const strutGeo = new THREE.BoxGeometry(0.11, 0.11, 7.2);
-    const strutMat = new THREE.MeshStandardMaterial({
-      color: 0x1b1a28,
-      metalness: 0.88,
-      roughness: 0.25,
-      emissive: 0x140b24,
-      emissiveIntensity: 0.65,
-    });
-    const strutMesh = new THREE.InstancedMesh(strutGeo, strutMat, STRUT_COUNT);
-    const strutMeta: {
-      angle: number;
-      radius: number;
-      z: number;
-      tilt: number;
-    }[] = [];
-    for (let i = 0; i < STRUT_COUNT; i++) {
-      const band = i % 8;
-      strutMeta.push({
-        angle: (band / 8) * Math.PI * 2 + (Math.random() - 0.5) * 0.28,
-        radius: 5.8 + Math.random() * 4.5,
-        z: -Math.random() * TUNNEL_DEPTH,
-        tilt: (Math.random() - 0.5) * 0.25,
-      });
-    }
-    scene.add(strutMesh);
+    scene.add(tunnelGroup);
 
-    // 3. Faceted prismatic neon shards & diamond crystals
-    const shardGeo = new THREE.OctahedronGeometry(0.32, 0);
-    const shardMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      metalness: 0.72,
-      roughness: 0.18,
-      emissive: 0x22082a,
-      emissiveIntensity: 0.8,
+    // =========================================================================
+    // 2. SHATTERING GLASS PANE + 3D GLASS SHARDS (explodes as astronaut exits)
+    // =========================================================================
+    // Intact subtle frosted glass pane sitting across the portal mouth before shattering
+    const intactGlassGeo = new THREE.PlaneGeometry(10.0, 5.5);
+    const intactGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0xeaf0f6,
+      transparent: true,
+      opacity: 0.14,
+      roughness: 0.08,
+      metalness: 0.1,
+      clearcoat: 1.0,
+      side: THREE.DoubleSide,
     });
-    const shardMesh = new THREE.InstancedMesh(shardGeo, shardMat, SHARD_COUNT);
+    const intactGlass = new THREE.Mesh(intactGlassGeo, intactGlassMat);
+    intactGlass.position.set(0, 0, 0.65);
+    scene.add(intactGlass);
+
+    // Razor-sharp triangular glass shard geometry
+    const shardShape = new THREE.BufferGeometry();
+    const verts = new Float32Array([
+      -0.36, -0.22, 0.0,
+       0.42, -0.1,  0.0,
+      -0.06,  0.46, 0.0,
+       0.42, -0.1,  0.04,
+      -0.36, -0.22, 0.04,
+      -0.06,  0.46, 0.04,
+    ]);
+    shardShape.setAttribute("position", new THREE.BufferAttribute(verts, 3));
+    shardShape.computeVertexNormals();
+
+    const SHARD_COUNT = isMobile ? 76 : 150;
+    const glassShardMat = new THREE.MeshPhysicalMaterial({
+      color: 0xdbe6ff,
+      metalness: 0.35,
+      roughness: 0.06,
+      transparent: true,
+      opacity: 0.72,
+      emissive: 0x1022a8,
+      emissiveIntensity: 0.25,
+      side: THREE.DoubleSide,
+    });
+    const shardMesh = new THREE.InstancedMesh(
+      shardShape,
+      glassShardMat,
+      SHARD_COUNT
+    );
     const shardPalette = [
-      new THREE.Color(0xff2bd6),
-      new THREE.Color(0xff5bb5),
-      new THREE.Color(0x00e5ff),
-      new THREE.Color(0xeef6ff),
-      new THREE.Color(0x8c5cff),
+      new THREE.Color(0xeaf2ff),
+      new THREE.Color(0xc5d6ff),
+      new THREE.Color(0x5273ff),
+      new THREE.Color(0x2847e8),
+      new THREE.Color(0xf2f2ef),
     ];
-    const shardMeta: {
-      angle: number;
-      radius: number;
-      z: number;
-      spinX: number;
-      spinY: number;
-      scale: number;
-    }[] = [];
+    const shards: ShardMeta[] = [];
     for (let i = 0; i < SHARD_COUNT; i++) {
-      shardMeta.push({
-        angle: Math.random() * Math.PI * 2,
-        radius: 2.3 + Math.random() * 7.8,
-        z: -Math.random() * TUNNEL_DEPTH,
-        spinX: (Math.random() - 0.5) * 1.4,
-        spinY: (Math.random() - 0.5) * 1.6,
-        scale: 0.45 + Math.random() * 1.35,
+      // Seed shards evenly across the monitor glass plane
+      const ox = (Math.random() - 0.5) * 9.2;
+      const oy = (Math.random() - 0.5) * 5.6;
+      const dist = Math.hypot(ox, oy) + 0.3;
+      const dirX = ox / dist;
+      const dirY = oy / dist;
+      shards.push({
+        originX: ox,
+        originY: oy,
+        originZ: 0.65 + (Math.random() - 0.5) * 0.2,
+        velX: dirX * (2.6 + Math.random() * 6.8) + (Math.random() - 0.5) * 1.4,
+        velY: dirY * (2.2 + Math.random() * 5.6) + (Math.random() - 0.2) * 1.8,
+        velZ: 3.8 + Math.random() * 9.2,
+        rotSpeedX: (Math.random() - 0.5) * 10,
+        rotSpeedY: (Math.random() - 0.5) * 10,
+        rotSpeedZ: (Math.random() - 0.5) * 8,
+        initRotZ: Math.random() * Math.PI * 2,
+        scaleX: 0.5 + Math.random() * 1.65,
+        scaleY: 0.45 + Math.random() * 1.5,
       });
       shardMesh.setColorAt(i, shardPalette[i % shardPalette.length]);
     }
     if (shardMesh.instanceColor) shardMesh.instanceColor.needsUpdate = true;
+    shardMesh.visible = false;
     scene.add(shardMesh);
 
-    // 4. Deep glowing star / spark field
-    const partPos = new Float32Array(PARTICLE_COUNT * 3);
-    const partCol = new Float32Array(PARTICLE_COUNT * 3);
-    for (let i = 0; i < PARTICLE_COUNT; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const r = 1.6 + Math.random() * 11.5;
-      partPos[i * 3] = Math.cos(a) * r;
-      partPos[i * 3 + 1] = Math.sin(a) * r;
-      partPos[i * 3 + 2] = -Math.random() * TUNNEL_DEPTH;
-      const c = shardPalette[i % shardPalette.length];
-      partCol[i * 3] = c.r;
-      partCol[i * 3 + 1] = c.g;
-      partCol[i * 3 + 2] = c.b;
+    // Subtle floating alabaster/cobalt dust motes inside the obsidian landing void
+    const DUST_COUNT = isMobile ? 110 : 220;
+    const dustPos = new Float32Array(DUST_COUNT * 3);
+    for (let i = 0; i < DUST_COUNT; i++) {
+      dustPos[i * 3] = (Math.random() - 0.5) * 16;
+      dustPos[i * 3 + 1] = (Math.random() - 0.5) * 10;
+      dustPos[i * 3 + 2] = (Math.random() - 0.5) * 14;
     }
-    const partGeo = new THREE.BufferGeometry();
-    partGeo.setAttribute("position", new THREE.BufferAttribute(partPos, 3));
-    partGeo.setAttribute("color", new THREE.BufferAttribute(partCol, 3));
-    const partMat = new THREE.PointsMaterial({
-      size: isMobile ? 0.14 : 0.17,
-      vertexColors: true,
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
+    const dustMat = new THREE.PointsMaterial({
+      color: 0xdce4ff,
+      size: isMobile ? 0.055 : 0.065,
       transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending,
+      opacity: 0.55,
       depthWrite: false,
     });
-    const particles = new THREE.Points(partGeo, partMat);
-    scene.add(particles);
+    const dust = new THREE.Points(dustGeo, dustMat);
+    scene.add(dust);
 
-    // 5. Central glowing portal diamond horizon deep in the tunnel
-    const coreGroup = new THREE.Group();
-    const coreRingOuter = new THREE.Mesh(
-      new THREE.TorusGeometry(2.6, 0.08, 10, 4),
-      new THREE.MeshBasicMaterial({
-        color: 0xff4fa3,
-        transparent: true,
-        opacity: 0.9,
-        blending: THREE.AdditiveBlending,
-      })
-    );
-    const coreRingInner = new THREE.Mesh(
-      new THREE.TorusGeometry(1.55, 0.06, 10, 4),
-      new THREE.MeshBasicMaterial({
-        color: 0x00e5ff,
-        transparent: true,
-        opacity: 0.95,
-        blending: THREE.AdditiveBlending,
-      })
-    );
-    const coreOrb = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.95, 1),
-      new THREE.MeshBasicMaterial({
-        color: 0xffe6f8,
-        wireframe: true,
-        transparent: true,
-        opacity: 0.55,
-        blending: THREE.AdditiveBlending,
-      })
-    );
-    coreGroup.add(coreRingOuter, coreRingInner, coreOrb);
-    coreGroup.position.set(0, 0, -46);
-    scene.add(coreGroup);
+    // =========================================================================
+    // 3. REAL 3D ASTRONAUT MODEL (/models/astronaut.glb)
+    // =========================================================================
+    const astronautPivot = new THREE.Group();
+    // Hidden safely until GLB finishes loading
+    astronautPivot.position.set(0, -0.8, -14);
+    scene.add(astronautPivot);
 
-    const dummy = new THREE.Object3D();
+    // Subtle glowing cobalt-white visor dot eyes locked to the Astronaut helmet dome
+    const visorEyesGroup = new THREE.Group();
+    const eyeGeo = new THREE.CircleGeometry(0.026, 16);
+    const eyeMat = new THREE.MeshBasicMaterial({
+      color: 0xe6f0ff,
+      transparent: true,
+      opacity: 0,
+    });
+    const leftEye = new THREE.Mesh(eyeGeo, eyeMat);
+    leftEye.position.set(-0.055, 1.72, 0.21);
+    const rightEye = new THREE.Mesh(eyeGeo, eyeMat);
+    rightEye.position.set(0.055, 1.72, 0.21);
+    visorEyesGroup.add(leftEye, rightEye);
+
+    const loader = new GLTFLoader();
+    let disposed = false;
+    loader.load(
+      "/models/astronaut.glb",
+      (gltf) => {
+        if (disposed) return;
+        const model = gltf.scene;
+        // Center model vertically around pivot (model bounds: y=0..2.01)
+        model.position.set(0, -1.02, 0);
+        model.scale.setScalar(1.26);
+        model.add(visorEyesGroup);
+        model.traverse((child) => {
+          if (child instanceof THREE.Mesh && child.material) {
+            const mat = child.material as THREE.MeshStandardMaterial;
+            if (mat.isMeshStandardMaterial) {
+              mat.roughness = Math.min(mat.roughness ?? 0.5, 0.45);
+              mat.metalness = Math.max(mat.metalness ?? 0.1, 0.15);
+              mat.needsUpdate = true;
+            }
+          }
+        });
+        astronautPivot.add(model);
+        setModelLoaded(true);
+      },
+      undefined,
+      () => {
+        // Silent graceful fallback if GLB fails to load
+      }
+    );
+
     let rafId = 0;
     let lastW = window.innerWidth;
     let lastH = window.innerHeight;
     let lost = false;
-    let smoothedP = 0;
+    let smoothedP = mq.matches ? 0.9 : 0;
     let pointerX = 0;
     let pointerY = 0;
     const startTime = performance.now();
@@ -315,14 +428,34 @@ export function WarpPortal3D() {
       const mob = w < 768;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mob ? 1.5 : 2));
+      renderer.setPixelRatio(
+        Math.min(window.devicePixelRatio || 1, mob ? 1.5 : 2)
+      );
       renderer.setSize(w, h, false);
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (e.pointerType !== "mouse") return;
-      pointerRef.current.x = (e.clientX / window.innerWidth) * 2 - 1;
-      pointerRef.current.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      if (e.pointerType === "mouse") {
+        pointerRef.current.x = (e.clientX / window.innerWidth) * 2 - 1;
+        pointerRef.current.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      }
+      if (dragRef.current.active) {
+        const dx = e.clientX - dragRef.current.lastX;
+        dragRef.current.lastX = e.clientX;
+        dragRef.current.velY = dx * 0.012;
+        dragRef.current.spinY += dragRef.current.velY;
+      }
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      // Allow interactive horizontal spin once astronaut lands
+      if (progressRef.current > 0.68) {
+        dragRef.current.active = true;
+        dragRef.current.lastX = e.clientX;
+      }
+    };
+    const onPointerUp = () => {
+      dragRef.current.active = false;
     };
 
     const onContextLost = (e: Event) => {
@@ -335,113 +468,142 @@ export function WarpPortal3D() {
 
     window.addEventListener("resize", onResize);
     window.addEventListener("pointermove", onPointerMove, { passive: true });
+    section.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointerup", onPointerUp);
     canvas.addEventListener("webglcontextlost", onContextLost);
     canvas.addEventListener("webglcontextrestored", onContextRestored);
-
-    const wrapZ = (z: number) => {
-      const shifted = ((z % TUNNEL_DEPTH) + TUNNEL_DEPTH) % TUNNEL_DEPTH;
-      return shifted - TUNNEL_DEPTH + 14;
-    };
 
     const tick = (now: number) => {
       rafId = requestAnimationFrame(tick);
       if (lost || !visibleRef.current) return;
 
       const t = mq.matches ? 0 : (now - startTime) * 0.001;
-      const targetP = mq.matches ? 0.55 : progressRef.current;
-      smoothedP += (targetP - smoothedP) * 0.1;
+      const targetP = mq.matches ? 0.92 : progressRef.current;
+      smoothedP += (targetP - smoothedP) * 0.09;
 
-      pointerX += (pointerRef.current.x - pointerX) * 0.06;
-      pointerY += (pointerRef.current.y - pointerY) * 0.06;
+      pointerX += (pointerRef.current.x - pointerX) * 0.07;
+      pointerY += (pointerRef.current.y - pointerY) * 0.07;
 
-      // Warp speed peaks strongly across 0.2 -> 0.72, then softens for the climax landing
-      const warpIntensity =
-        Math.sin(Math.max(0, Math.min(1, (smoothedP - 0.1) / 0.78)) * Math.PI);
-      const travel = smoothedP * 115 + t * 2.4;
+      // Gentle inertia decay on interactive spin
+      if (!dragRef.current.active) {
+        dragRef.current.velY *= 0.94;
+        dragRef.current.spinY += dragRef.current.velY;
+      }
 
-      // Dynamic FOV kick during hyperspace jump
-      const targetFov = 50 + warpIntensity * 24;
+      // Normalize key dramatic phases
+      const diveT = easeInOutCubic(range(smoothedP, 0.05, 0.5));
+      const shatterT = range(smoothedP, 0.45, 0.85);
+      const landT = easeOutCubic(range(smoothedP, 0.56, 0.84));
+      const tunnelFade = 1 - range(smoothedP, 0.54, 0.72);
+
+      // 1. Scroll the cobalt tunnel texture + rushing arches
+      wallTex.offset.y = -smoothedP * 2.6 - t * 0.05;
+      wallMat.opacity = tunnelFade;
+      archMat.opacity = 0.72 * tunnelFade;
+      tunnelGlowLight.intensity = 22 * tunnelFade + 4;
+      tunnelGroup.visible = tunnelFade > 0.01;
+
+      const archTravel = smoothedP * 30 + t * 1.4;
+      for (let i = 0; i < TUNNEL_SEGMENTS; i++) {
+        let z = archBaseZ[i] + archTravel;
+        z = ((((z + TUNNEL_LENGTH) % TUNNEL_LENGTH) + TUNNEL_LENGTH) % TUNNEL_LENGTH) - TUNNEL_LENGTH + 0.4;
+        dummy.position.set(0, 0, z);
+        dummy.rotation.set(0, 0, Math.PI / 4 + Math.sin(t * 0.3 + i * 0.4) * 0.06);
+        dummy.scale.set(1.22, 0.78, 1);
+        dummy.updateMatrix();
+        arches.setMatrixAt(i, dummy.matrix);
+      }
+      arches.instanceMatrix.needsUpdate = true;
+
+      // 2. Glass pane intact before 0.45 -> SHATTERS violently outward!
+      intactGlass.visible = smoothedP < 0.46;
+      intactGlassMat.opacity = 0.14 + range(smoothedP, 0.35, 0.45) * 0.2;
+
+      if (shatterT > 0 && shatterT < 1) {
+        shardMesh.visible = true;
+        const burst = easeOutCubic(shatterT);
+        const fadeOut = 1 - range(shatterT, 0.62, 1);
+        glassShardMat.opacity = 0.78 * fadeOut;
+
+        for (let i = 0; i < SHARD_COUNT; i++) {
+          const s = shards[i];
+          const px = s.originX + s.velX * burst * 2.1;
+          const py = s.originY + s.velY * burst * 2.0 - burst * burst * 1.65;
+          const pz = s.originZ + s.velZ * burst * 1.65;
+          dummy.position.set(px, py, pz);
+          dummy.rotation.set(
+            burst * s.rotSpeedX,
+            burst * s.rotSpeedY,
+            s.initRotZ + burst * s.rotSpeedZ
+          );
+          const sc = 0.85 + burst * 0.35;
+          dummy.scale.set(s.scaleX * sc, s.scaleY * sc, sc);
+          dummy.updateMatrix();
+          shardMesh.setMatrixAt(i, dummy.matrix);
+        }
+        shardMesh.instanceMatrix.needsUpdate = true;
+      } else {
+        shardMesh.visible = false;
+      }
+
+      // 3. Camera shake micro-impulse right when glass shatters (0.45..0.58)
+      const shakeEnv =
+        smoothedP > 0.45 && smoothedP < 0.6
+          ? Math.sin(range(smoothedP, 0.45, 0.6) * Math.PI)
+          : 0;
+      const shakeX = Math.sin(t * 52) * 0.16 * shakeEnv;
+      const shakeY = Math.cos(t * 47) * 0.12 * shakeEnv;
+
+      // Dynamic FOV kick through the dive & shatter
+      const targetFov = 46 + Math.sin(diveT * Math.PI) * 16 - landT * 2;
       camera.fov += (targetFov - camera.fov) * 0.08;
       camera.updateProjectionMatrix();
 
-      // Gentle camera parallax + subtle banking tilt on mouse move
-      const swayX = pointerX * 1.35 + Math.sin(t * 0.35) * 0.28;
-      const swayY = pointerY * 0.95 + Math.cos(t * 0.28) * 0.2;
-      camera.position.set(swayX, swayY, 10);
-      camera.rotation.set(
-        swayY * 0.04,
-        -swayX * 0.04,
-        -pointerX * 0.06 + Math.sin(smoothedP * Math.PI * 2) * 0.14
+      camera.position.set(
+        pointerX * 0.55 + shakeX,
+        0.2 + pointerY * 0.35 + shakeY,
+        8.8 - diveT * 2.6 + landT * 2.4
       );
+      camera.lookAt(0, 0.05, 0);
 
-      // Update tunnel rings (fade slightly as climax text lands)
-      ringMat.opacity = 0.22 + warpIntensity * 0.72;
-      for (let i = 0; i < RING_COUNT; i++) {
-        const m = ringMeta[i];
-        const z = wrapZ(m.z + travel);
-        dummy.position.set(0, 0, z);
-        dummy.rotation.set(0, 0, m.rot + t * m.speed + smoothedP * 1.8);
-        const s = m.scale * (1 + (1 - warpIntensity) * 0.35);
-        dummy.scale.set(s, s, 1);
-        dummy.updateMatrix();
-        ringMesh.setMatrixAt(i, dummy.matrix);
-      }
-      ringMesh.instanceMatrix.needsUpdate = true;
+      // 4. REAL 3D ASTRONAUT MOTION:
+      //    Phase 1 (0..0.45): Tumbles forward from deep inside the cobalt tunnel
+      //    Phase 2 (0.45..0.62): Bursts OUT through the shattering glass pane!
+      //    Phase 3 (0.62..1.0): Lands upright gently, floats & responds to mouse/drag!
+      const astroScale = isMobile ? 0.82 : 1.0;
+      const startZ = -13.5;
+      const burstZ = 2.6;
+      const landZ = 1.65;
 
-      // Update wireframe struts
-      for (let i = 0; i < STRUT_COUNT; i++) {
-        const m = strutMeta[i];
-        const z = wrapZ(m.z + travel * 1.08);
-        const a = m.angle + smoothedP * 0.9 + t * 0.05;
-        const spreadR = m.radius + (smoothedP > 0.65 ? (smoothedP - 0.65) * 14 : 0);
-        dummy.position.set(Math.cos(a) * spreadR, Math.sin(a) * spreadR, z);
-        dummy.rotation.set(m.tilt, 0, a);
-        const zStretch = 1 + warpIntensity * 1.4;
-        dummy.scale.set(1, 1, zStretch);
-        dummy.updateMatrix();
-        strutMesh.setMatrixAt(i, dummy.matrix);
-      }
-      strutMesh.instanceMatrix.needsUpdate = true;
+      let astroZ = THREE.MathUtils.lerp(startZ, burstZ, easeInOutCubic(range(smoothedP, 0.02, 0.54)));
+      astroZ = THREE.MathUtils.lerp(astroZ, landZ, landT);
 
-      // Update prismatic neon shards
-      for (let i = 0; i < SHARD_COUNT; i++) {
-        const m = shardMeta[i];
-        const z = wrapZ(m.z + travel * 1.25);
-        const a = m.angle + t * 0.12;
-        const r = m.radius + (smoothedP > 0.68 ? (smoothedP - 0.68) * 9 : 0);
-        dummy.position.set(Math.cos(a) * r, Math.sin(a) * r, z);
-        dummy.rotation.set(t * m.spinX + smoothedP * 3, t * m.spinY, a);
-        dummy.scale.setScalar(m.scale);
-        dummy.updateMatrix();
-        shardMesh.setMatrixAt(i, dummy.matrix);
-      }
-      shardMesh.instanceMatrix.needsUpdate = true;
+      const astroY =
+        THREE.MathUtils.lerp(-0.4, 0.35, range(smoothedP, 0.25, 0.56)) * (1 - landT) +
+        (isMobile ? -0.62 : -0.58) * landT +
+        Math.sin(t * 1.4) * 0.08;
 
-      // Advance particle field smoothly
-      const pAttr = partGeo.attributes.position as THREE.BufferAttribute;
-      for (let i = 0; i < PARTICLE_COUNT; i++) {
-        let z = pAttr.getZ(i) + (0.14 + warpIntensity * 0.65);
-        if (z > 13) z -= TUNNEL_DEPTH;
-        pAttr.setZ(i, z);
-      }
-      pAttr.needsUpdate = true;
+      const tumbleX = (1 - landT) * (Math.sin(smoothedP * 7.2) * 0.65 - 0.35);
+      const tumbleZ = (1 - landT) * (Math.sin(smoothedP * 5.6 + 1.0) * 0.55);
+      const tumbleY = (1 - landT) * (smoothedP * Math.PI * 1.65);
 
-      // Rotate & pulse dimensional core deep ahead
-      coreGroup.position.z = -48 + warpIntensity * 20;
-      coreGroup.rotation.z = t * 0.45 + smoothedP * 2.5;
-      coreRingInner.rotation.z = -t * 0.9;
-      coreOrb.rotation.x = t * 0.7;
-      coreOrb.rotation.y = t * 0.55;
-      const coreScale = 0.7 + warpIntensity * 1.15;
-      coreGroup.scale.setScalar(coreScale);
-      const coreFade = Math.max(0.08, 1 - Math.max(0, (smoothedP - 0.72) / 0.28));
-      (coreRingOuter.material as THREE.MeshBasicMaterial).opacity = 0.9 * coreFade;
-      (coreRingInner.material as THREE.MeshBasicMaterial).opacity = 0.95 * coreFade;
-      (coreOrb.material as THREE.MeshBasicMaterial).opacity = 0.55 * coreFade;
+      const hoverTiltY = landT * pointerX * 0.48 + dragRef.current.spinY;
+      const hoverTiltX = landT * -pointerY * 0.22;
 
-      // Drift neon lights for living reflections across struts & crystals
-      magentaLight.position.x = Math.sin(t * 0.7) * 5;
-      cyanLight.position.y = Math.cos(t * 0.6) * 4;
+      astronautPivot.position.set(pointerX * 0.18 * landT, astroY, astroZ);
+      astronautPivot.rotation.set(
+        tumbleX + hoverTiltX,
+        tumbleY + hoverTiltY,
+        tumbleZ + Math.sin(t * 0.9) * 0.04 * landT
+      );
+      astronautPivot.scale.setScalar(astroScale);
+
+      // Gentle glowing dot eyes inside dark visor once astronaut lands
+      eyeMat.opacity = range(smoothedP, 0.72, 0.86) * (0.75 + 0.25 * Math.sin(t * 2.5));
+
+      // Gentle dust rotation
+      dust.rotation.y = t * 0.03 + smoothedP * 0.5;
+      dustMat.opacity = 0.25 + landT * 0.4;
 
       renderer.render(scene, camera);
     };
@@ -449,178 +611,142 @@ export function WarpPortal3D() {
     rafId = requestAnimationFrame(tick);
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(rafId);
       io.disconnect();
       window.removeEventListener("resize", onResize);
       window.removeEventListener("pointermove", onPointerMove);
+      section.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("webglcontextlost", onContextLost);
       canvas.removeEventListener("webglcontextrestored", onContextRestored);
-      ringGeo.dispose();
-      ringMat.dispose();
-      strutGeo.dispose();
-      strutMat.dispose();
-      shardGeo.dispose();
-      shardMat.dispose();
-      partGeo.dispose();
-      partMat.dispose();
-      coreRingOuter.geometry.dispose();
-      (coreRingOuter.material as THREE.Material).dispose();
-      coreRingInner.geometry.dispose();
-      (coreRingInner.material as THREE.Material).dispose();
-      coreOrb.geometry.dispose();
-      (coreOrb.material as THREE.Material).dispose();
+      wallTex.dispose();
+      wallGeo.dispose();
+      wallMat.dispose();
+      archGeo.dispose();
+      archMat.dispose();
+      intactGlassGeo.dispose();
+      intactGlassMat.dispose();
+      shardShape.dispose();
+      glassShardMat.dispose();
+      dustGeo.dispose();
+      dustMat.dispose();
+      eyeGeo.dispose();
+      eyeMat.dispose();
       renderer.dispose();
     };
   }, []);
 
   return (
-    <section
+    <motion.section
       ref={sectionRef}
-      aria-label="Enter the Design Hall Studio creative portal"
+      style={{ backgroundColor: outerBg }}
+      aria-label="Interactive 3D Astronaut portal transition"
       className={
         reducedMotion
-          ? "relative z-20 h-[100svh] bg-[#05040a]"
-          : "relative z-20 h-[310vh] bg-[var(--bg)] md:h-[390vh]"
+          ? "relative z-20 h-[100svh] bg-[#141413]"
+          : "relative z-20 h-[340vh] md:h-[430vh]"
       }
     >
-      <div className="sticky top-0 flex h-[100svh] w-full items-center justify-center overflow-hidden">
-        {/* Framed dark portal viewport expanding smoothly to 100% full-bleed */}
+      <div className="sticky top-0 flex h-[100svh] w-full items-center justify-center overflow-hidden touch-pan-y">
+        {/* Framed Lusion-style monitor bezel around the cobalt portal before shatter */}
         <motion.div
-          style={{
-            scale: portalScale,
-            borderRadius: portalRadius,
-          }}
-          className="relative h-full w-full overflow-hidden bg-[#05040a] shadow-[0_30px_100px_rgba(5,4,10,0.45)]"
+          style={{ opacity: frameOpacity, scale: frameScale }}
+          className="pointer-events-none absolute inset-x-[11%] inset-y-[12%] hidden flex-col items-center md:flex"
+          aria-hidden="true"
         >
-          {/* Real-time Three.js Magenta / Pink / Cyan Warp Tunnel */}
-          <canvas
-            ref={canvasRef}
-            className="block h-full w-full"
-            aria-hidden="true"
-          />
+          <div className="h-full w-full rounded-[22px] border-[8px] border-[#141413] bg-[#0e26e8]/10 shadow-[0_32px_90px_rgba(17,45,255,0.22)] md:rounded-[28px] md:border-[12px]" />
+          <div className="h-5 w-28 rounded-b-xl bg-gradient-to-b from-[#d9dad5] to-[#b5b7b2] opacity-80 md:h-7 md:w-36" />
+        </motion.div>
 
-          {/* Subtle neon perimeter ring while framed */}
-          <motion.div
-            style={{ opacity: portalBorderOpacity, borderRadius: portalRadius }}
-            className="pointer-events-none absolute inset-0 border border-white/15 ring-1 ring-inset ring-[#ff2bd6]/25"
-            aria-hidden="true"
-          />
+        {/* Full-bleed WebGL Canvas (cobalt tunnel + shattering glass + real 3D Astronaut) */}
+        <canvas
+          ref={canvasRef}
+          className="relative z-10 block h-full w-full cursor-grab active:cursor-grabbing"
+          aria-hidden="true"
+        />
 
-          {/* Lusion-inspired radial chromatic aberration halo (lightweight GPU composite) */}
-          <motion.div
-            style={{
-              opacity: chromaOpacity,
-              background:
-                "radial-gradient(circle at 50% 50%, rgba(5,4,10,0) 34%, rgba(255,43,214,0.22) 64%, rgba(0,229,255,0.22) 82%, rgba(5,4,10,0.92) 100%)",
-            }}
-            className="pointer-events-none absolute inset-0 mix-blend-screen"
-            aria-hidden="true"
-          />
+        {/* Crisp white-cobalt impact flash when glass shatters */}
+        <motion.div
+          style={{ opacity: flashOpacity }}
+          className="pointer-events-none absolute inset-0 z-20 bg-gradient-to-b from-[#dce6ff] via-white to-[#b9ccff]"
+          aria-hidden="true"
+        />
 
-          {/* Deep vignette ensuring razor typography readability */}
-          <div
-            className="pointer-events-none absolute inset-0"
-            style={{
-              background:
-                "radial-gradient(ellipse 75% 70% at 50% 50%, rgba(5,4,10,0.18) 0%, rgba(5,4,10,0.72) 100%)",
-            }}
-            aria-hidden="true"
-          />
-
-          {/* Subtle minimalist corner crosshairs (+) echoing Lusion's HUD framing */}
-          <div
-            className="pointer-events-none absolute inset-x-8 inset-y-12 hidden justify-between sm:flex md:inset-x-16 md:inset-y-16"
-            aria-hidden="true"
-          >
-            <div className="flex flex-col justify-between font-mono-tech text-[14px] text-white/35">
-              <span>+</span>
-              <span>+</span>
-            </div>
-            <div className="flex flex-col justify-between font-mono-tech text-[14px] text-white/35">
-              <span>+</span>
-              <span>+</span>
-            </div>
+        {/* Minimalist corner crosshairs (+) echoing Lusion's HUD */}
+        <motion.div
+          style={{ opacity: climaxOpacity }}
+          className="pointer-events-none absolute inset-x-8 inset-y-12 z-20 hidden justify-between sm:flex md:inset-x-16 md:inset-y-16"
+          aria-hidden="true"
+        >
+          <div className="flex flex-col justify-between font-mono-tech text-[14px] text-white/35">
+            <span>+</span>
+            <span>+</span>
           </div>
+          <div className="flex flex-col justify-between font-mono-tech text-[14px] text-white/35">
+            <span>+</span>
+            <span>+</span>
+          </div>
+        </motion.div>
 
-          {/* BEAT A — Opening portal whisper */}
-          <motion.div
-            style={{ opacity: introOpacity, y: introY }}
-            className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center"
-          >
-            <span className="font-mono-tech mb-4 text-[11px] uppercase tracking-[0.24em] text-[#00e5ff]/85">
-              Enter the Studio
+        {/* BEAT A — Opening whisper above the cobalt monitor */}
+        <motion.div
+          style={{ opacity: introOpacity, y: introY }}
+          className="pointer-events-none absolute inset-x-0 top-10 z-20 flex flex-col items-center px-6 text-center md:top-12"
+        >
+          <span className="font-mono-tech text-[10px] uppercase tracking-[0.22em] text-[#112dff] sm:text-[11px]">
+            Scroll to break through
+          </span>
+          {!modelLoaded && (
+            <span className="font-mono-tech mt-1 text-[9px] uppercase tracking-[0.16em] text-[var(--ink-muted)]">
+              Loading 3D Astronaut…
             </span>
-            <p className="max-w-xl text-[clamp(1.65rem,3.6vw,3rem)] font-light leading-[1.12] tracking-[-0.03em] text-white">
-              Where raw ideas jump into{" "}
-              <span className="font-display italic text-[#ff6ec7]">
-                motion.
-              </span>
-            </p>
-          </motion.div>
+          )}
+        </motion.div>
 
-          {/* Floating Neon / Frosted Discipline Badges at Climax */}
-          <motion.div
-            style={{ opacity: badgesOpacity, scale: badgesSpread }}
-            className="pointer-events-none absolute inset-0 hidden md:block"
-            aria-hidden="true"
-          >
-            {FLOATING_BADGES.map((badge, i) => (
-              <motion.div
-                key={badge.label}
-                animate={{
-                  y: [0, i % 2 === 0 ? -12 : 12, 0],
-                  rotate: [badge.rotate, badge.rotate + (i % 2 === 0 ? 3 : -3), badge.rotate],
-                }}
-                transition={{
-                  duration: 5 + i * 0.8,
-                  repeat: Infinity,
-                  ease: "easeInOut",
-                }}
-                style={{ left: badge.x, top: badge.y }}
-                className={`absolute rounded-full border border-white/25 bg-gradient-to-br ${badge.color} px-5 py-2.5 font-mono-tech text-[11px] uppercase tracking-[0.2em] text-white/90 shadow-[0_0_32px_rgba(255,43,214,0.22)] backdrop-blur-md`}
-              >
-                {badge.label}
-              </motion.div>
-            ))}
-          </motion.div>
-
-          {/* BEAT B — Climax "Let's work together!" */}
-          <motion.div
-            style={{
-              opacity: climaxOpacity,
-              scale: climaxScale,
-              y: climaxY,
-            }}
-            className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center"
-          >
-            <span className="font-mono-tech mb-5 text-[10px] uppercase tracking-[0.24em] text-white/65 sm:text-[11px]">
+        {/* BEAT B — Climax "Let's work together!" behind/across the landed 3D Astronaut */}
+        <motion.div
+          style={{ opacity: climaxOpacity, y: climaxY }}
+          className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-between px-6 pb-10 pt-20 text-center md:pb-12 md:pt-24"
+        >
+          <div>
+            <span className="font-mono-tech mb-4 block text-[10px] uppercase tracking-[0.24em] text-white/60 sm:text-[11px]">
               Is your big idea ready to go wild?
             </span>
-            <h2 className="text-[clamp(2.9rem,8.5vw,7.4rem)] font-light leading-[0.94] tracking-[-0.04em] text-white drop-shadow-[0_0_40px_rgba(255,43,214,0.28)]">
+            <h2 className="text-[clamp(2.8rem,8.4vw,7.4rem)] font-light leading-[0.94] tracking-[-0.04em] text-white drop-shadow-[0_12px_40px_rgba(17,45,255,0.35)]">
               Let&apos;s work
               <br />
-              <span className="font-display bg-gradient-to-r from-[#ff7ad9] via-white to-[#5ef0ff] bg-clip-text italic text-transparent">
+              <span className="font-display italic text-[#dce6ff]">
                 together!
               </span>
             </h2>
+          </div>
+
+          <div className="flex flex-col items-center gap-3">
+            <motion.span
+              style={{ opacity: interactHintOpacity }}
+              className="font-mono-tech text-[10px] uppercase tracking-[0.18em] text-white/45"
+            >
+              Drag to spin 3D Astronaut
+            </motion.span>
             <a
               href="#contact"
-              className="pointer-events-auto mt-10 inline-flex items-center gap-2.5 rounded-full border border-white/25 bg-white px-6 py-3 font-mono-tech text-[11px] uppercase tracking-[0.18em] text-[#05040a] transition-transform duration-300 hover:scale-105"
+              className="pointer-events-auto inline-flex items-center gap-2.5 rounded-full bg-[#f2f2ef] px-6 py-3 font-mono-tech text-[11px] uppercase tracking-[0.18em] text-[#141413] shadow-[0_12px_36px_rgba(0,0,0,0.45)] transition-transform duration-300 hover:scale-105"
             >
               <ArrowDown className="h-3.5 w-3.5" />
               Continue to Contact
               <ArrowDown className="h-3.5 w-3.5" />
             </a>
-          </motion.div>
-
-          {/* Soft seam blend into #141413 ContactFooter */}
-          <motion.div
-            style={{ opacity: exitWash }}
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-[#141413] to-transparent"
-            aria-hidden="true"
-          />
+          </div>
         </motion.div>
+
+        {/* Seamless bottom blend into #141413 ContactFooter */}
+        <motion.div
+          style={{ opacity: exitWash }}
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-44 bg-gradient-to-t from-[#141413] to-transparent"
+          aria-hidden="true"
+        />
       </div>
-    </section>
+    </motion.section>
   );
 }
